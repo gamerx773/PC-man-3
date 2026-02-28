@@ -1,0 +1,851 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Neon Maze Chaser (Pac‑like)</title>
+  <style>
+    :root {
+      --bg: #02020a;
+      --ui: #f5f5ff;
+      --accent: #ffcc00;
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      background: radial-gradient(circle at top, #202040 0, #000010 60%);
+      color: var(--ui);
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      min-height: 100vh;
+      padding: 18px 0 28px;
+      user-select: none;
+    }
+
+    h1 {
+      margin: 0 0 4px;
+      font-weight: 800;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+      font-size: 1.4rem;
+      text-shadow:
+        0 0 6px #fffd,
+        0 0 16px #ffd84f,
+        0 0 32px #ffb400aa;
+    }
+
+    #subtitle {
+      margin: 0 0 10px;
+      font-size: 0.86rem;
+      color: #c8c8ff;
+      opacity: 0.85;
+    }
+
+    #hud {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 28px;
+      margin-bottom: 8px;
+      font-family: "Consolas", monospace;
+      font-size: 0.88rem;
+      text-shadow: 0 0 4px #000;
+    }
+
+    #hud span.label {
+      color: #a0a0ff;
+      margin-right: 4px;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      font-size: 0.8rem;
+    }
+
+    #message {
+      min-height: 1.4em;
+      text-align: center;
+      font-size: 0.86rem;
+      color: #ddd;
+      margin-bottom: 6px;
+      text-shadow: 0 0 4px #000;
+    }
+
+    #game-wrapper {
+      position: relative;
+      border-radius: 8px;
+      overflow: hidden;
+      box-shadow:
+        0 0 0 1px #ffffff22,
+        0 0 18px #2bb3ff66,
+        0 0 42px #2266ffaa,
+        inset 0 0 24px #000000dd;
+    }
+
+    canvas {
+      display: block;
+      background: radial-gradient(circle at center, #02021a 0, #000008 65%, #000000 100%);
+      image-rendering: pixelated;
+    }
+
+    #overlay-text {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      pointer-events: none;
+      text-align: center;
+      color: #fff;
+      text-shadow:
+        0 0 6px #000,
+        0 0 14px #000;
+      font-family: "Consolas", monospace;
+      padding: 0 16px;
+    }
+
+    #overlay-text h2 {
+      margin: 0 0 6px;
+      font-size: 1.5rem;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+    }
+    #overlay-text p {
+      margin: 2px 0;
+      font-size: 0.9rem;
+    }
+    #overlay-text .hint {
+      color: var(--accent);
+    }
+
+    #footer-hints {
+      margin-top: 10px;
+      font-size: 0.78rem;
+      color: #aaa;
+      text-align: center;
+      max-width: 640px;
+    }
+
+    kbd {
+      display: inline-block;
+      padding: 2px 6px;
+      margin: 0 1px;
+      border-radius: 3px;
+      border: 1px solid #666;
+      background: #111;
+      box-shadow: 0 1px 0 #444;
+      font-size: 0.8rem;
+      font-family: "Consolas", monospace;
+      color: #eee;
+    }
+
+    @media (max-width: 520px) {
+      body { transform: scale(0.9); transform-origin: top center; }
+    }
+  </style>
+</head>
+<body>
+  <h1>NEON MAZE CHASER</h1>
+  <div id="subtitle">Aligned walls, smooth motion, Pac‑like feel</div>
+
+  <div id="hud">
+    <div><span class="label">Score</span><span id="score">0</span></div>
+    <div><span class="label">Lives</span><span id="lives">3</span></div>
+    <div><span class="label">Level</span><span id="level">1</span></div>
+  </div>
+
+  <div id="message"></div>
+
+  <div id="game-wrapper">
+    <canvas id="game" width="448" height="496"></canvas>
+    <div id="overlay-text">
+      <h2>PRESS START</h2>
+      <p>Press <span class="hint"><kbd>SPACE</kbd></span> or any direction key to begin</p>
+      <p>Move with <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> or arrow keys • Press <kbd>P</kbd> to pause</p>
+    </div>
+  </div>
+
+  <div id="footer-hints">
+    If a specific spot still feels wrong (e.g. “bottom tunnel” or “center box”), tell me and I’ll tweak that tile.
+  </div>
+
+  <script>
+    // ===== CANVAS & DOM =====
+    const canvas = document.getElementById("game");
+    const ctx = canvas.getContext("2d");
+    const scoreEl = document.getElementById("score");
+    const livesEl = document.getElementById("lives");
+    const levelEl = document.getElementById("level");
+    const messageEl = document.getElementById("message");
+    const overlay = document.getElementById("overlay-text");
+
+    // ===== CONSTANTS =====
+    const TILE_SIZE = 16;
+    const ROWS = 31;
+    const COLS = 28;
+
+    // 0 = empty, 1 = wall, 2 = pellet, 3 = power pellet, 4 = door
+    const baseLevel = [
+      "1111111111111111111111111111",
+      "1222222222112222222222222221",
+      "1211112112112112112111112121",
+      "1311112112112112112111112131",
+      "1211112112112112112111112121",
+      "1222222222222222222222222221",
+      "1211112112111111112112111121",
+      "1222222112222222222112222221",
+      "1111112111114444111112111111",
+      "1000012111114444111112100001",
+      "1111112111114444111112111111",
+      "1222222222222222222222222221",
+      "1211112112112112112111112121",
+      "1311112112112112112111112131",
+      "1222222222112222222222222221",
+      "1211111112112112111111111121",
+      "1222222222222222222222222221",
+      "1111111111111111111111111111",
+      "1000000000000000000000000001",
+      "1111111111111111111111111111",
+      "1222222222222222222222222221",
+      "1211112112112112112111112121",
+      "1311112112112112112111112131",
+      "1211112112112112112111112121",
+      "1222222222222222222222222221",
+      "1211112112111111112112111121",
+      "1222222112222222222112222221",
+      "1111112111111111111112111111",
+      "1222222222222222222222222221",
+      "1211111111112111111111111121",
+      "1222222222222222222222222221"
+    ];
+
+    const GAME_STATE = {
+      ATTRACT: "ATTRACT",
+      READY: "READY",
+      PLAYING: "PLAYING",
+      PAUSED: "PAUSED",
+      WIN: "WIN",
+      GAME_OVER: "GAME_OVER",
+    };
+
+    let map = [];
+    function cloneLevel() {
+      return baseLevel.map(row => row.split("").map(c => parseInt(c, 10)));
+    }
+
+    // ===== ENTITIES =====
+    const playerBase = {
+      // spawn on a corridor tile (row 23 col 14 is '2' in baseLevel)
+      startX: 14,
+      startY: 23,
+      radius: 6.5,
+      baseSpeed: 0.095,
+    };
+
+    const ghostTemplates = [
+      { startX: 13.5, startY: 14, color: "#ff4b4b", name: "blaze" },
+      { startX: 14.5, startY: 14, color: "#ff80ff", name: "pinky" },
+      { startX: 13.5, startY: 15, color: "#4bfaff", name: "frost" },
+      { startX: 14.5, startY: 15, color: "#ffc04b", name: "amber" },
+    ];
+
+    let player;
+    let ghosts = [];
+
+    let score = 0;
+    let lives = 3;
+    let level = 1;
+    let frightened = false;
+    let frightenedTimer = 0;
+
+    let gameState = GAME_STATE.ATTRACT;
+    let lastTime = 0;
+
+    // Input
+    const keyDirMap = {
+      ArrowUp: { x: 0, y: -1 },
+      ArrowDown: { x: 0, y: 1 },
+      ArrowLeft: { x: -1, y: 0 },
+      ArrowRight: { x: 1, y: 0 },
+      w: { x: 0, y: -1 },
+      s: { x: 0, y: 1 },
+      a: { x: -1, y: 0 },
+      d: { x: 1, y: 0 },
+    };
+    let inputNextDir = { x: 0, y: 0 };
+
+    document.addEventListener("keydown", e => {
+      const dir = keyDirMap[e.key];
+      if (dir) {
+        inputNextDir = dir;
+        e.preventDefault();
+
+        if (gameState === GAME_STATE.ATTRACT || gameState === GAME_STATE.READY) {
+          startGame();
+        } else if (gameState === GAME_STATE.WIN || gameState === GAME_STATE.GAME_OVER) {
+          fullReset();
+          startGame();
+        }
+      }
+
+      if (e.key === " ") {
+        e.preventDefault();
+        if (gameState === GAME_STATE.ATTRACT || gameState === GAME_STATE.READY) {
+          startGame();
+        } else if (gameState === GAME_STATE.WIN || gameState === GAME_STATE.GAME_OVER) {
+          fullReset();
+          startGame();
+        } else if (gameState === GAME_STATE.PLAYING) {
+          gameState = GAME_STATE.PAUSED;
+          messageEl.textContent = "Paused – press SPACE to resume";
+        } else if (gameState === GAME_STATE.PAUSED) {
+          gameState = GAME_STATE.PLAYING;
+          messageEl.textContent = "";
+        }
+      }
+
+      if (e.key === "p" || e.key === "P") {
+        if (gameState === GAME_STATE.PLAYING) {
+          gameState = GAME_STATE.PAUSED;
+          messageEl.textContent = "Paused – press SPACE to resume";
+        } else if (gameState === GAME_STATE.PAUSED) {
+          gameState = GAME_STATE.PLAYING;
+          messageEl.textContent = "";
+        }
+      }
+    });
+
+    // ===== HELPERS =====
+    function isWall(x, y) {
+      if (x < 0 || x >= COLS || y < 0 || y >= ROWS) return true;
+      return map[y][x] === 1;
+    }
+    function isDoor(x, y) {
+      if (x < 0 || x >= COLS || y < 0 || y >= ROWS) return false;
+      return map[y][x] === 4;
+    }
+    function tileCenterX(tx) {
+      return tx * TILE_SIZE + TILE_SIZE / 2;
+    }
+    function tileCenterY(ty) {
+      return ty * TILE_SIZE + TILE_SIZE / 2;
+    }
+    function dist(ax, ay, bx, by) {
+      const dx = ax - bx;
+      const dy = ay - by;
+      return Math.sqrt(dx * dx + dy * dy);
+    }
+    function randomChoice(arr) {
+      return arr[Math.floor(Math.random() * arr.length)];
+    }
+
+    // ===== INIT & RESET =====
+    function resetActors() {
+      // Make sure spawn tile is not a wall/door
+      if (isWall(playerBase.startX, playerBase.startY) || isDoor(playerBase.startX, playerBase.startY)) {
+        console.warn("Player spawn tile is blocked; using fallback (column 1, row 18).");
+        playerBase.startX = 1;
+        playerBase.startY = 18; // tile '0' in map row 18
+      }
+
+      player = {
+        x: playerBase.startX,
+        y: playerBase.startY,
+        dir: { x: 0, y: 0 },
+        speed: playerBase.baseSpeed * (1 + (level - 1) * 0.06),
+        radius: playerBase.radius,
+        mouthAngle: 0.25,
+        mouthClosing: false,
+      };
+
+      ghosts = ghostTemplates.map((g, i) => {
+        const scatterTargets = [
+          { x: COLS - 2, y: 1 },
+          { x: 1, y: 1 },
+          { x: COLS - 2, y: ROWS - 2 },
+          { x: 1, y: ROWS - 2 },
+        ];
+        return {
+          x: g.startX,
+          y: g.startY,
+          dir: { x: i % 2 === 0 ? 1 : -1, y: 0 },
+          color: g.color,
+          speed: 0.085 * (1 + (level - 1) * 0.04),
+          scatterTarget: scatterTargets[i],
+          name: g.name,
+          modeTimer: 0,
+          chaseMode: true,
+        };
+      });
+
+      frightened = false;
+      frightenedTimer = 0;
+      inputNextDir = { x: 0, y: 0 };
+    }
+
+    function fullReset() {
+      map = cloneLevel();
+      score = 0;
+      lives = 3;
+      level = 1;
+      updateHUD();
+      resetActors();
+      gameState = GAME_STATE.ATTRACT;
+      overlay.style.display = "flex";
+      overlay.innerHTML = `
+        <h2>PRESS START</h2>
+        <p>Press <span class="hint"><kbd>SPACE</kbd></span> or any direction key to begin</p>
+        <p>Move with <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> or arrow keys • Press <kbd>P</kbd> to pause</p>
+      `;
+      messageEl.textContent = "";
+    }
+
+    function updateHUD() {
+      scoreEl.textContent = score;
+      livesEl.textContent = lives;
+      levelEl.textContent = level;
+    }
+
+    function startGame() {
+      if (gameState === GAME_STATE.ATTRACT || gameState === GAME_STATE.READY) {
+        overlay.style.display = "none";
+        gameState = GAME_STATE.PLAYING;
+        messageEl.textContent = "";
+      }
+    }
+
+    // ===== PLAYER UPDATE =====
+    function updatePlayer(dt) {
+      const tileX = Math.round(player.x);
+      const tileY = Math.round(player.y);
+      const cx = tileCenterX(tileX);
+      const cy = tileCenterY(tileY);
+      const px = player.x * TILE_SIZE;
+      const py = player.y * TILE_SIZE;
+      const nearCenter = Math.abs(px - cx) < 2 && Math.abs(py - cy) < 2;
+
+      if (nearCenter && (inputNextDir.x !== player.dir.x || inputNextDir.y !== player.dir.y)) {
+        const nx = tileX + inputNextDir.x;
+        const ny = tileY + inputNextDir.y;
+        if (!isWall(nx, ny) && !isDoor(nx, ny)) {
+          player.dir = { ...inputNextDir };
+        }
+      }
+
+      const speed = player.speed * (dt * 60);
+      const nextX = player.x + player.dir.x * speed;
+      const nextY = player.y + player.dir.y * speed;
+      const nTileX = Math.round(nextX);
+      const nTileY = Math.round(nextY);
+
+      if (!isWall(nTileX, nTileY) && !isDoor(nTileX, nTileY)) {
+        player.x = nextX;
+        player.y = nextY;
+      } else if (nearCenter) {
+        player.dir = { x: 0, y: 0 };
+      }
+
+      if (player.x < -1) player.x = COLS;
+      if (player.x > COLS + 1) player.x = -1;
+
+      const ptx = Math.round(player.x);
+      const pty = Math.round(player.y);
+      if (map[pty] && (map[pty][ptx] === 2 || map[pty][ptx] === 3)) {
+        if (map[pty][ptx] === 2) {
+          score += 10;
+        } else if (map[pty][ptx] === 3) {
+          score += 50;
+          frightened = true;
+          frightenedTimer = 8;
+        }
+        map[pty][ptx] = 0;
+        updateHUD();
+      }
+
+      const mouthSpeed = 18;
+      if (player.dir.x !== 0 || player.dir.y !== 0) {
+        if (player.mouthClosing) {
+          player.mouthAngle -= mouthSpeed * dt;
+          if (player.mouthAngle < 0.15) {
+            player.mouthAngle = 0.15;
+            player.mouthClosing = false;
+          }
+        } else {
+          player.mouthAngle += mouthSpeed * dt;
+          if (player.mouthAngle > 0.55) {
+            player.mouthAngle = 0.55;
+            player.mouthClosing = true;
+          }
+        }
+      } else {
+        player.mouthAngle = 0.2;
+      }
+    }
+
+    // ===== GHOST AI =====
+    function updateGhost(ghost, dt) {
+      ghost.modeTimer += dt;
+      const cycle = 7;
+      if (ghost.modeTimer > cycle) {
+        ghost.modeTimer = 0;
+        ghost.chaseMode = !ghost.chaseMode;
+      }
+
+      const tileX = Math.round(ghost.x);
+      const tileY = Math.round(ghost.y);
+      const cx = tileCenterX(tileX);
+      const cy = tileCenterY(tileY);
+      const gx = ghost.x * TILE_SIZE;
+      const gy = ghost.y * TILE_SIZE;
+      const nearCenter = Math.abs(gx - cx) < 2 && Math.abs(gy - cy) < 2;
+
+      if (nearCenter) {
+        const dirs = [
+          { x: 1, y: 0 },
+          { x: -1, y: 0 },
+          { x: 0, y: 1 },
+          { x: 0, y: -1 },
+        ];
+        const opposite = { x: -ghost.dir.x, y: -ghost.dir.y };
+
+        const options = dirs.filter(d => {
+          if (d.x === opposite.x && d.y === opposite.y) return false;
+          const nx = tileX + d.x;
+          const ny = tileY + d.y;
+          if (isWall(nx, ny)) return false;
+          return true;
+        });
+
+        if (options.length > 0) {
+          let targetX, targetY;
+          if (frightened) {
+            targetX = COLS - player.x;
+            targetY = ROWS - player.y;
+          } else {
+            if (ghost.chaseMode) {
+              let offsetX = 0, offsetY = 0;
+              if (ghost.name === "pinky") {
+                offsetX = player.dir.x * 3;
+                offsetY = player.dir.y * 3;
+              } else if (ghost.name === "frost") {
+                offsetX = -player.dir.x * 2;
+                offsetY = -player.dir.y * 2;
+              }
+              targetX = player.x + offsetX;
+              targetY = player.y + offsetY;
+            } else {
+              targetX = ghost.scatterTarget.x;
+              targetY = ghost.scatterTarget.y;
+            }
+          }
+
+          let best = options[0];
+          let bestScore = frightened ? -Infinity : Infinity;
+          options.forEach(o => {
+            const nx = tileX + o.x;
+            const ny = tileY + o.y;
+            const d = dist(nx, ny, targetX, targetY);
+            if (!frightened) {
+              if (d < bestScore) { bestScore = d; best = o; }
+            } else {
+              if (d > bestScore) { bestScore = d; best = o; }
+            }
+          });
+          ghost.dir = best;
+        } else {
+          ghost.dir = randomChoice([
+            { x: 1, y: 0 },
+            { x: -1, y: 0 },
+            { x: 0, y: 1 },
+            { x: 0, y: -1 },
+          ]);
+        }
+      }
+
+      let speed = ghost.speed;
+      if (frightened) speed *= 0.65;
+      const nextX = ghost.x + ghost.dir.x * speed * (dt * 60);
+      const nextY = ghost.y + ghost.dir.y * speed * (dt * 60);
+      const nTileX = Math.round(nextX);
+      const nTileY = Math.round(nextY);
+
+      if (!isWall(nTileX, nTileY)) {
+        ghost.x = nextX;
+        ghost.y = nextY;
+      }
+
+      if (ghost.x < -1.5) ghost.x = COLS + 0.5;
+      if (ghost.x > COLS + 1.5) ghost.x = -0.5;
+    }
+
+    // ===== GAME FLOW =====
+    function handleDeath() {
+      lives--;
+      updateHUD();
+      if (lives <= 0) {
+        gameState = GAME_STATE.GAME_OVER;
+        overlay.style.display = "flex";
+        overlay.innerHTML = `
+          <h2>GAME OVER</h2>
+          <p>Final Score: ${score}</p>
+          <p>Press <span class="hint"><kbd>SPACE</kbd></span> or any direction to restart</p>
+        `;
+      } else {
+        gameState = GAME_STATE.READY;
+        resetActors();
+        overlay.style.display = "flex";
+        overlay.innerHTML = `<h2>READY!</h2>`;
+        setTimeout(() => {
+          if (gameState === GAME_STATE.READY) {
+            overlay.style.display = "none";
+            gameState = GAME_STATE.PLAYING;
+          }
+        }, 1100);
+      }
+    }
+
+    function handleWin() {
+      gameState = GAME_STATE.WIN;
+      level++;
+      updateHUD();
+      overlay.style.display = "flex";
+      overlay.innerHTML = `
+        <h2>LEVEL CLEAR</h2>
+        <p>Score: ${score}</p>
+        <p>Get ready for Level ${level}...</p>
+      `;
+      setTimeout(() => {
+        map = cloneLevel();
+        resetActors();
+        overlay.style.display = "none";
+        gameState = GAME_STATE.PLAYING;
+      }, 1500);
+    }
+
+    // ===== UPDATE LOOP =====
+    function updateGame(dt) {
+      if (gameState === GAME_STATE.PAUSED ||
+          gameState === GAME_STATE.ATTRACT ||
+          gameState === GAME_STATE.WIN ||
+          gameState === GAME_STATE.GAME_OVER) {
+        return;
+      }
+
+      updatePlayer(dt);
+
+      if (frightened) {
+        frightenedTimer -= dt;
+        if (frightenedTimer <= 0) frightened = false;
+      }
+
+      ghosts.forEach(g => updateGhost(g, dt));
+
+      for (const g of ghosts) {
+        const d = dist(player.x, player.y, g.x, g.y);
+        if (d < 0.55) {
+          if (frightened) {
+            score += 200;
+            updateHUD();
+            g.x = 14;
+            g.y = 14;
+            g.dir = { x: 0, y: -1 };
+            frightened = false;
+          } else {
+            handleDeath();
+            return;
+          }
+        }
+      }
+
+      let pelletsLeft = 0;
+      for (let y = 0; y < ROWS; y++) {
+        for (let x = 0; x < COLS; x++) {
+          if (map[y][x] === 2 || map[y][x] === 3) pelletsLeft++;
+        }
+      }
+      if (pelletsLeft === 0) handleWin();
+    }
+
+    // ===== RENDER =====
+    function drawMaze() {
+      const t = performance.now() / 1000;
+      const glowPhase = (Math.sin(t * 2) + 1) / 2;
+
+      for (let y = 0; y < ROWS; y++) {
+        for (let x = 0; x < COLS; x++) {
+          const val = map[y][x];
+          const sx = x * TILE_SIZE;
+          const sy = y * TILE_SIZE;
+
+          if (val === 1 || val === 4) {
+            const isDoor = val === 4;
+            const baseColor = isDoor ? "#4a5dff" : "#0b1eff";
+            const glowColor = isDoor ? "#9099ff" : "#4f7dff";
+
+            // Full tile wall so hitbox matches exactly
+            ctx.fillStyle = baseColor;
+            ctx.fillRect(sx, sy, TILE_SIZE, TILE_SIZE);
+
+            // Inner edge
+            ctx.strokeStyle = glowColor;
+            ctx.lineWidth = 1;
+            ctx.strokeRect(sx + 1, sy + 1, TILE_SIZE - 2, TILE_SIZE - 2);
+
+            // Outer glow
+            const alpha = 0.25 + glowPhase * 0.25;
+            ctx.strokeStyle = `rgba(120, 170, 255, ${alpha})`;
+            ctx.strokeRect(sx + 0.25, sy + 0.25, TILE_SIZE - 0.5, TILE_SIZE - 0.5);
+          }
+
+          if (val === 2) {
+            ctx.fillStyle = "#fdfdff";
+            ctx.beginPath();
+            ctx.arc(
+              sx + TILE_SIZE / 2,
+              sy + TILE_SIZE / 2,
+              2.2,
+              0,
+              Math.PI * 2
+            );
+            ctx.fill();
+          }
+
+          if (val === 3) {
+            const pulse = 3.4 + Math.sin(performance.now() / 180) * 1.5;
+            const alpha = 0.7 + (Math.sin(performance.now() / 140) + 1) * 0.15;
+            ctx.fillStyle = `rgba(255, 246, 180, ${alpha})`;
+            ctx.beginPath();
+            ctx.arc(
+              sx + TILE_SIZE / 2,
+              sy + TILE_SIZE / 2,
+              pulse,
+              0,
+              Math.PI * 2
+            );
+            ctx.fill();
+          }
+        }
+      }
+    }
+
+    function drawPlayer() {
+      const cx = player.x * TILE_SIZE + TILE_SIZE / 2;
+      const cy = player.y * TILE_SIZE + TILE_SIZE / 2;
+      const dir = player.dir;
+
+      let angleOffset = 0;
+      if (dir.x === 1) angleOffset = 0;
+      else if (dir.x === -1) angleOffset = Math.PI;
+      else if (dir.y === -1) angleOffset = -Math.PI / 2;
+      else if (dir.y === 1) angleOffset = Math.PI / 2;
+
+      const mouth = player.mouthAngle;
+      const r = player.radius;
+
+      const grad = ctx.createRadialGradient(cx - 3, cy - 3, r * 0.3, cx, cy, r);
+      grad.addColorStop(0, "#fff6a5");
+      grad.addColorStop(0.5, "#ffe247");
+      grad.addColorStop(1, "#f7c623");
+      ctx.fillStyle = grad;
+
+      ctx.beginPath();
+      ctx.moveTo(cx, cy);
+      ctx.arc(
+        cx,
+        cy,
+        r,
+        angleOffset + mouth,
+        angleOffset + Math.PI * 2 - mouth
+      );
+      ctx.closePath();
+      ctx.fill();
+
+      const eyeDist = 3.5;
+      const ex = cx + Math.cos(angleOffset - Math.PI / 2) * eyeDist;
+      const ey = cy + Math.sin(angleOffset - Math.PI / 2) * eyeDist;
+      ctx.fillStyle = "#ffffff";
+      ctx.beginPath();
+      ctx.arc(ex, ey, 1.8, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = "#000000";
+      ctx.beginPath();
+      ctx.arc(ex + 0.3, ey + 0.3, 0.9, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    function drawGhost(ghost) {
+      const r = 7;
+      const cx = ghost.x * TILE_SIZE + TILE_SIZE / 2;
+      const cy = ghost.y * TILE_SIZE + TILE_SIZE / 2;
+
+      const baseColor = frightened ? "#1a3dff" : ghost.color;
+      const highlightColor = frightened ? "#9ab5ff" : "#ffeef4";
+
+      const grad = ctx.createRadialGradient(
+        cx - 2, cy - 3, r * 0.3,
+        cx, cy + 2, r
+      );
+      grad.addColorStop(0, highlightColor);
+      grad.addColorStop(0.4, baseColor);
+      grad.addColorStop(1, "#050524");
+
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.moveTo(cx - r, cy);
+      ctx.arc(cx, cy, r, Math.PI, 0);
+      ctx.lineTo(cx + r, cy + r);
+      ctx.lineTo(cx + r * 0.5, cy + r * 0.4);
+      ctx.lineTo(cx, cy + r);
+      ctx.lineTo(cx - r * 0.5, cy + r * 0.4);
+      ctx.lineTo(cx - r, cy + r);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.strokeStyle = "rgba(0,0,0,0.6)";
+      ctx.lineWidth = 0.8;
+      ctx.stroke();
+
+      const eyeOffsetX = frightened ? 0 : (ghost.dir.x >= 0 ? 1 : -1);
+      const eyeOffsetY = frightened ? 0 : (ghost.dir.y > 0 ? 1 : ghost.dir.y < 0 ? -1 : 0);
+      const ex1 = cx - 3;
+      const ex2 = cx + 3;
+      const ey = cy - 2.2;
+
+      ctx.fillStyle = "#ffffff";
+      ctx.beginPath();
+      ctx.arc(ex1, ey, 2.1, 0, Math.PI * 2);
+      ctx.arc(ex2, ey, 2.1, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = frightened ? "#ffffff" : "#1a3dff";
+      ctx.beginPath();
+      ctx.arc(ex1 + eyeOffsetX * 0.7, ey + eyeOffsetY * 0.7, 1.1, 0, Math.PI * 2);
+      ctx.arc(ex2 + eyeOffsetX * 0.7, ey + eyeOffsetY * 0.7, 1.1, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    function render() {
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      drawMaze();
+      ghosts.forEach(drawGhost);
+      drawPlayer();
+    }
+
+    // ===== MAIN LOOP =====
+    function loop(timestamp) {
+      if (!lastTime) lastTime = timestamp;
+      const dt = (timestamp - lastTime) / 1000;
+      lastTime = timestamp;
+
+      updateGame(dt);
+      render();
+      requestAnimationFrame(loop);
+    }
+
+    fullReset();
+    requestAnimationFrame(loop);
+  </script>
+</body>
+</html>
